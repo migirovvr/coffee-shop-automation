@@ -1,0 +1,127 @@
+openapi: 3.0.3
+info:
+  title: Coffee Shop Order API
+  version: 1.0.0
+  description: Контракт создания заказа в информационной системе одной кофейни.
+servers:
+  - url: https://coffee.example.local/api/v1
+paths:
+  /orders:
+    post:
+      summary: Создать заказ и атомарно списать ингредиенты
+      description: >
+        Создаёт заказ со статусом Новый, фиксирует способ оплаты и списывает ингредиенты
+        по рецептуре в одной транзакции. Банковская интеграция не выполняется. Повторный
+        запрос с тем же Idempotency-Key возвращает сохранённый результат и не создаёт дубликат.
+      operationId: createOrder
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Уникальный UUIDv4 для безопасного повтора запроса после сетевого сбоя.
+          schema:
+            type: string
+            format: uuid
+          example: 8f4b6a0e-2f63-4d7b-8b2a-0f4e3b2a1c90
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+            example:
+              items:
+                - menu_item_id: 15
+                  quantity: 2
+                  modifiers:
+                    - modifier_id: 4
+              payment_method: cash
+      responses:
+        '201':
+          description: Заказ создан, ингредиенты списаны, результат сохранён для Idempotency-Key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedOrder'
+              example:
+                order_id: 1052
+                status: new
+                total_amount: 598.00
+                currency: RUB
+                payment_method: cash
+                payment_status: unpaid
+                created_at: '2026-12-01T18:30:00+03:00'
+        '400':
+          description: Некорректный формат или состав запроса.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {code: INVALID_REQUEST, message: 'Поле items обязательно.'}
+        '401':
+          description: Пользователь не авторизован.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {code: UNAUTHORIZED, message: 'Требуется авторизация.'}
+        '409':
+          description: Недостаточно ингредиентов или конфликт ключа идемпотентности.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {code: INSUFFICIENT_STOCK, message: 'Недостаточно молока: требуется 400 мл, доступно 250 мл.'}
+        '422':
+          description: Одна из позиций меню недоступна для заказа.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {code: MENU_ITEM_UNAVAILABLE, message: 'Позиция меню временно недоступна.'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    CreateOrderRequest:
+      type: object
+      required: [items, payment_method]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [menu_item_id, quantity]
+            properties:
+              menu_item_id: {type: integer, format: int64, example: 15}
+              quantity: {type: integer, minimum: 1, example: 2}
+              modifiers:
+                type: array
+                items:
+                  type: object
+                  required: [modifier_id]
+                  properties:
+                    modifier_id: {type: integer, format: int64, example: 4}
+        payment_method:
+          type: string
+          enum: [cash, card]
+          description: Способ оплаты фиксируется локально, без обращения к банку.
+    CreatedOrder:
+      type: object
+      required: [order_id, status, total_amount, currency, payment_method, payment_status, created_at]
+      properties:
+        order_id: {type: integer, format: int64, example: 1052}
+        status: {type: string, enum: [new], example: new}
+        total_amount: {type: number, format: double, minimum: 0, example: 598.00}
+        currency: {type: string, enum: [RUB], example: RUB}
+        payment_method: {type: string, enum: [cash, card]}
+        payment_status: {type: string, enum: [unpaid, paid]}
+        created_at: {type: string, format: date-time}
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, example: INSUFFICIENT_STOCK}
+        message: {type: string, example: Недостаточно ингредиентов на складе.}
